@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- 🐞 **post_processing**: Apply calibrated thresholds to unnormalized scores and anomaly maps by @rajeshgangireddy
+
 ## [v2.8.0] - 2026-11-27
 
 ### Added
