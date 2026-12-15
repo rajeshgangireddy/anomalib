@@ -40,7 +40,7 @@ After nonessential apps were closed and free system memory was rechecked, the re
 
 The batch-2 run used 19 percentage points of the 20-point free-memory-drop budget, so we stopped scaling synthetic runs rather than risk a larger run. A separate exact-settings batch-16/four-worker attempt is described below. No matched cache-clearing/no-clearing comparison was completed with the same encoder and settings. The reported MPS memory behavior is therefore still inconclusive: it was neither reproduced nor ruled out.
 
-### Reported 448px/batch-16 configuration attempt
+### Reported 448px/batch-16 configuration attempts
 
 To match the posted setup as closely as possible, a fresh process used Anomalib `lib/v2.6.0` (commit `3759687e`), `vit_base_patch14_reg4_dinov2`, decoder depth 8, `target_layers=None`, 448x448 preprocessing, batch size 16, four workers, float32, seed 1234, a 10% train-derived validation split, `max_steps=5000`, `max_epochs=-1`, and no cache clearing. The remaining Dinomaly constructor defaults matched the reported values. Because the reporter's 368 private tiles were unavailable, input data was a deterministic 368-image subset of local MVTecAD Hazelnut `train/good` images (332 training, 36 validation samples). The harness logged the effective Trainer settings before fitting: MPS accelerator, 32-bit precision, `max_steps=5000`, and `max_epochs=-1`.
 
@@ -49,6 +49,12 @@ To match the posted setup as closely as possible, a fresh process used Anomalib 
 - The run stopped before a training step completed (`global_step=0`); there is no post-step MPS allocator measurement and no multi-epoch growth result. After exit, system free memory recovered to 77%.
 
 The watchdog sampled every second, but each system-memory check took about 1.2 seconds, so it observed a 26-point drop before it could terminate the process. This was an attempted exact configuration, not a completed 5,000-step reproduction. The local environment also differs from the reporter's Python 3.14.7/macOS 27.2.1: this attempt used Python 3.11.15/macOS 15.8.2, with PyTorch 2.13.0 and Lightning 2.6.5.
+
+#### Unguarded rerun
+
+The same configuration was rerun without the external watchdog; default macOS and PyTorch MPS safeguards were left unchanged. System free memory was 56% at launch. One training step completed, recording 1.66 GiB live MPS allocation, 11.59 GiB driver allocation (above the 10.67 GiB recommended maximum), and 12.22 GiB process physical footprint. The Metal command queue reported `Insufficient Memory (kIOGPUCommandBufferCallbackErrorOutOfMemory)`. The process then stalled without further step telemetry and was terminated; no epoch completed.
+
+System free memory later reached 18%, with 9,747 MB of swap in use. About 30 seconds after the process exited, free memory recovered to 76% and reported swap use fell to 6,118 MB. This rerun began with less free memory than the guarded attempt (56% vs. 70%). The result shows an MPS allocation failure under this local condition, but does not measure multi-epoch memory growth. The local Python 3.11.15/macOS 15.8.2 also differs from the reporter's Python 3.14.7/macOS 27.2.1.
 
 ## File-descriptor measurements
 
@@ -68,7 +74,7 @@ The fresh-tensor run was stopped at its time limit and emitted a `resource_track
 
 ## Interpretation and follow-up
 
-- The reported large MPS memory growth remains unconfirmed. The full batch-16 configuration was attempted but stopped by the agreed system-memory guard before the first training step completed; it does not establish whether memory grows over epochs. Do not infer CUDA behavior from these MPS measurements.
+- The reported large MPS memory growth remains unconfirmed. The unguarded full batch-16 configuration completed one step, then hit an MPS out-of-memory error and stalled before completing an epoch; it does not establish whether memory grows over epochs. Do not infer CUDA behavior from these MPS measurements.
 - The FD count increase is reproducible with four-worker loading, but the actual “Too many open files” exception was not reproduced. The raw PyTorch control makes an Anomalib-only fix unjustified without more evidence.
 - `num_workers=0` is a useful diagnostic control. Persistent workers stabilized counts in a raw PyTorch test, but the current Folder datamodule does not expose a persistent-worker option; this is not a verified production workaround.
 - To compare against the reporter's environment, request the complete redacted FD-error traceback, `ulimit -n`, `num_workers` and `persistent_workers` settings, per-epoch FD counts, actual `max_epochs`, and exact Lightning/PyTorch versions.
