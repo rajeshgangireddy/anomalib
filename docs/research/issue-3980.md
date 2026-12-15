@@ -54,3 +54,61 @@ The fresh-tensor run was stopped at its time limit and emitted a `resource_track
 - `num_workers=0` is a useful diagnostic control. Persistent workers stabilized counts in a raw PyTorch test, but the current Folder datamodule does not expose a persistent-worker option; this is not a verified production workaround.
 - To compare against the reporter's environment, request the complete redacted FD-error traceback, `ulimit -n`, `num_workers` and `persistent_workers` settings, per-epoch FD counts, actual `max_epochs`, and exact Lightning/PyTorch versions.
 - The M1 watchdog scripts and raw logs were kept in the investigation session and are not included in this note. Only findings are committed here; no production fix is proposed.
+
+## CUDA findings
+
+### Environment and configuration
+
+The CUDA runs used two NVIDIA GeForce RTX 3090 GPUs, driver 580.196.07, and CUDA 13.0. Both
+environments used Python 3.11.14, PyTorch 2.13.0+cu130, and Lightning 2.6.6. The first used the
+Anomalib 2.6.0 PyPI release; the second used `origin/main` at `ce2a69b308c9733eb3ff82b833eea8900c348334`
+(package version `2.9.2.dev0`). The PyTorch and Lightning versions were held equal to match the
+reporter's CUDA environment. Python differs from the reporter's Python 3.14.7.
+
+The reporter's 368-image dataset was unavailable. The runs used the existing MVTecAD Hazelnut
+`train/good` directory (391 real normal images) as a close-sized substitute, with the reported
+Folder split settings, batch size 16, four workers, and seed 1234. Dinomaly used
+`vit_base_patch14_reg4_dinov2`, 448x448 preprocessing, decoder depth 8, float32, and the reported
+remaining constructor arguments. Each run used `max_steps=5000`, `max_epochs=-1`, and one GPU.
+This yielded 5,000 steps over 228 epochs, with the last epoch partial. The validation split
+contained only normal images.
+
+Four runs compared Anomalib version and the reporter's CUDA cache-clearing callback:
+
+| Run | Process RSS | End-of-epoch allocated | Reserved before/after cache clear | Open FDs |
+| --- | --- | --- | --- | --- |
+| 2.6.0, no callback | 1,826-1,874 MiB | 1,297 MiB through epoch 226; 1,533 MiB at stop | 11,694 MiB throughout | 82 through epoch 226; 86 at stop |
+| 2.6.0, with callback | 1,826-1,874 MiB | 1,297 MiB through epoch 226; 1,532 MiB at stop | 11,656-11,808 / 1,662-1,666 MiB; 2,014 MiB after clear at stop | 82 through epoch 226; 86 at stop |
+| `main`, no callback | 1,822-1,854 MiB | 1,297 MiB through epoch 226; 1,533 MiB at stop | 11,694 MiB throughout | 82 through epoch 226; 86 at stop |
+| `main`, with callback | 1,822-1,872 MiB | 1,297 MiB through epoch 226; 1,532 MiB at stop | 11,656-11,808 / 1,662-1,666 MiB; 2,014 MiB after clear at stop | 82 through epoch 226; 86 at stop |
+
+Across all runs, peak CUDA allocation was about 11,029-11,030 MiB and did not rise over time.
+Process RSS stayed between roughly 1.78 and 1.83 GiB. Without the callback, CUDA reserved memory
+remained constant at 11,694 MiB for all 5,000 steps. With the callback, reserved memory fell to
+about 1.62 GiB after ordinary epochs while allocated memory stayed about 1.27 GiB. The terminal
+partial epoch raised allocated memory to about 1.50 GiB and reserved memory after clearing to about
+1.97 GiB, consistent across both Anomalib versions and similar to the reporter's posted CUDA
+epoch-30 reading.
+
+The open-FD count stayed at 82 at every full epoch boundary in all four runs; it was 86 only at the
+final partial epoch. Eight DataLoader child processes were observed at epoch boundaries. No
+monotonic FD increase, "Too many open files" error, or CUDA OOM occurred; the shell descriptor
+limit was 1,048,576.
+
+### Interpretation
+
+- The reported per-epoch memory growth was **not reproduced on CUDA** with either Anomalib 2.6.0 or
+  current `main`, even over the full 5,000-step training run.
+- The difference between roughly 1.27 GiB allocated and 11.42 GiB reserved without cache clearing
+  is allocator reservation, not evidence of live tensors accumulating. Clearing the cache reduced
+  reserved memory without changing ordinary end-of-epoch allocated memory.
+- Current `main` did not show a CUDA memory improvement over 2.6.0. The relevant Dinomaly source
+  diff changes checkpoint compatibility but leaves the training step and model computation
+  unchanged. These results therefore do not establish that a code fix landed on `main`.
+- The Linux/CUDA training run did not reproduce the M1 CPU-only probe's per-epoch FD growth. The
+  initial MPS report remains inconclusive: these CUDA results cannot rule out an MPS-specific
+  behavior, and the exact 368-image dataset and Python 3.14 environment were unavailable.
+- A search of upstream PRs for `3980` and Dinomaly memory-leak fixes found no existing fix PR. No
+  draft fix PR was opened because no genuine CUDA memory leak was confirmed.
+
+The harness and per-epoch CSVs were retained in the investigation session and are not committed.
