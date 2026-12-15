@@ -29,7 +29,16 @@ This is not the reported base DINOv2 encoder, input size, or batch size. It is a
 
 A one-step smoke test used the reported base encoder (`vit_base_patch14_reg4_dinov2`) at 112px and batch size 1, with synthetic data and no cache clearing. The step completed with ~1.73 GiB live allocation, ~1.91 GiB driver allocation, and ~2.56 GiB process physical footprint. System free memory fell from 62% to 42%; the watchdog stopped teardown at the selected 20-point drop, and memory subsequently recovered.
 
-The reported 448px/batch-16 configuration was **not** attempted. No matched cache-clearing/no-clearing comparison was completed with the same encoder and settings. The reported MPS memory behavior is therefore inconclusive on this machine: it was neither reproduced nor ruled out.
+### 448px batch scaling after closing apps
+
+After nonessential apps were closed and free system memory was rechecked, the reported base encoder was run for one training step at 448px, first with batch size 1 and then batch size 2. Both used synthetic data, zero workers, float32, and no cache clearing.
+
+| Batch | Start/minimum free memory | Live allocation | Driver allocation | Process footprint | Outcome |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 69% / 59% | 1.75 GiB | 2.00 GiB | 2.52 GiB | One step completed; no watchdog stop. |
+| 2 | 71% / 52% | 2.19 GiB | 2.88 GiB | 3.40 GiB | One step completed; free memory recovered to 71% after exit. |
+
+The batch-2 run used 19 percentage points of the 20-point free-memory-drop budget. We stopped scaling rather than risk a larger run. Batch sizes 4–16, four workers, and the reported 5,000-step duration were not attempted. No matched cache-clearing/no-clearing comparison was completed with the same encoder and settings. The reported MPS memory behavior is therefore still inconclusive: it was neither reproduced nor ruled out.
 
 ## File-descriptor measurements
 
